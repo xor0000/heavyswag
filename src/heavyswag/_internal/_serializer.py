@@ -355,7 +355,12 @@ class Serializer:
 
     def _content_type(self, content: Any) -> bytes:  # noqa: ANN401
         """Mirrors `render_content`: a `str` is sent as-is, `bytes` as
-        opaque bytes, anything else as JSON."""
+        opaque bytes, anything else as JSON. An `Enum` is always JSON —
+        including a `StrEnum`, even though it is a `str` subclass — so
+        the body matches the `enum` schema the docs publish for it."""
+        if isinstance(content, Enum):
+            return _JSON_CONTENT_TYPE
+
         if isinstance(content, str):
             return _TEXT_CONTENT_TYPE
 
@@ -371,7 +376,7 @@ class Serializer:
         if isinstance(content, bytes):
             return content
 
-        if isinstance(content, str):
+        if isinstance(content, str) and not isinstance(content, Enum):
             return content.encode("utf-8")
 
         return json.dumps(self._to_jsonable(content)).encode("utf-8")

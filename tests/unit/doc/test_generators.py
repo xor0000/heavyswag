@@ -497,6 +497,22 @@ def test_success_response_uses_route_status_and_output_schema() -> None:
             },
         ),
         (Response[str], {"text/plain": {"schema": {"type": "string"}}}),
+        (
+            _Role,
+            {
+                "application/json": {
+                    "schema": {"$ref": "#/components/schemas/_Role"}
+                }
+            },
+        ),
+        (
+            Response[_Level],
+            {
+                "application/json": {
+                    "schema": {"$ref": "#/components/schemas/_Level"}
+                }
+            },
+        ),
         (None, None),
     ],
 )
