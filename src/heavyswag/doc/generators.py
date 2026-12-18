@@ -194,7 +194,7 @@ class _OpenAPIBuilder:
                 dict.fromkeys(self._tag(tag) for tag in tags)
             )
 
-        summary, description = _docstring(route.controller, doc)
+        summary, description = _docstring(route.controller)
         if summary is not None:
             operation["summary"] = summary
         if description is not None:
@@ -558,20 +558,16 @@ def _doc_field(field: DTOField) -> DocField | None:
 
 
 def _docstring(
-    controller: Controller[Any, Any, Any], doc: DocController
+    controller: Controller[Any, Any, Any],
 ) -> tuple[str | None, str | None]:
-    """`summary` defaults to the docstring's first line and
-    `description` to the rest of it — or to all of it, once `summary`
-    is given explicitly."""
+    """`summary` is the docstring's first line, `description` the rest
+    of it."""
     text = inspect.getdoc(controller)
     if not text:
-        return doc.summary, doc.description
-
-    if doc.summary is not None:
-        return doc.summary, doc.description or text
+        return None, None
 
     first, _, rest = text.partition("\n")
-    return first.strip(), doc.description or (rest.strip() or None)
+    return first.strip(), rest.strip() or None
 
 
 def _validator_constraints(metadata: Sequence[Any]) -> dict[str, Any]:

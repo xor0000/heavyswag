@@ -130,7 +130,7 @@ def test_route_without_doc() -> None:
 @pytest.mark.parametrize("method", ["get", "post", "put", "patch", "delete"])
 def test_route_keeps_doc(method: str) -> None:
     router = HeavyRouter("/", doc=DocRouter(tags=[DocTag("Users")]))
-    doc = DocController(summary="Create", success_status_code=201)
+    doc = DocController(operation_id="create", success_status_code=201)
     # A dict, not `getattr`: the latter is `Any` to mypy, which would make
     # the decorator — and so the controller — untyped under `--strict`.
     register = {
