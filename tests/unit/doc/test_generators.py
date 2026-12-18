@@ -192,17 +192,17 @@ def test_operation_summary_and_description_come_from_docstring() -> None:
     assert operation["operationId"] == "create_user"
 
 
-def test_explicit_summary_makes_whole_docstring_the_description() -> None:
+def test_one_line_docstring_is_summary_only() -> None:
     router = HeavyRouter("/")
 
-    @router.get("/", doc=DocController(summary="List"))
+    @router.get("/")
     async def index(_: Request, __: _Empty) -> None:
         """Lists everything."""
 
     operation = _single_operation(build_openapi(_app(router)))
 
-    assert operation["summary"] == "List"
-    assert operation["description"] == "Lists everything."
+    assert operation["summary"] == "Lists everything."
+    assert "description" not in operation
 
 
 def test_operation_without_docstring_has_no_summary() -> None:
@@ -497,6 +497,22 @@ def test_success_response_uses_route_status_and_output_schema() -> None:
             },
         ),
         (Response[str], {"text/plain": {"schema": {"type": "string"}}}),
+        (
+            _Role,
+            {
+                "application/json": {
+                    "schema": {"$ref": "#/components/schemas/_Role"}
+                }
+            },
+        ),
+        (
+            Response[_Level],
+            {
+                "application/json": {
+                    "schema": {"$ref": "#/components/schemas/_Level"}
+                }
+            },
+        ),
         (None, None),
     ],
 )

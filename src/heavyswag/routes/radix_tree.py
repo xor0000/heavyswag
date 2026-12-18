@@ -4,12 +4,9 @@ from heavyswag._internal._dto import (
     assemble_dto_validators,
     dto_path_param_names,
     dto_type,
-    is_namedtuple,
-    output_dto_type,
-    unwrap_lists,
     validate_dto_aliases,
     validate_dto_type,
-    validate_output_dto_type,
+    validate_output_type,
 )
 from heavyswag.constants import HttpMethod
 from heavyswag.errors import RouteTreeError
@@ -161,7 +158,7 @@ class CompressedRadixTree:
 
         return None
 
-    def _insert(self, path: str, route: AnyRoute) -> tuple[type, Any]:
+    def _insert(self, path: str, route: AnyRoute) -> tuple[type, type | None]:
         path_param_names = self._validate(path)
 
         input_dto = dto_type(route.controller)
@@ -169,9 +166,7 @@ class CompressedRadixTree:
         assemble_dto_validators(input_dto)
         self._validate_path_params(path, input_dto, path_param_names)
 
-        output_type = unwrap_lists(output_dto_type(route.controller))
-        if is_namedtuple(output_type):
-            validate_output_dto_type(output_type)
+        output_type = validate_output_type(route.controller)
 
         node = self._root
         offset = 0

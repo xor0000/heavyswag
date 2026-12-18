@@ -1,6 +1,6 @@
 from collections.abc import Sequence
 from datetime import datetime
-from enum import IntEnum
+from enum import IntEnum, StrEnum
 from typing import NamedTuple
 from uuid import UUID
 
@@ -21,6 +21,17 @@ class MethodType(IntEnum):
     TRACE = 4
 
 
-type Scalar = int | float | str | bool | bytes | UUID | datetime | NamedTuple
+type Scalar = (
+    int
+    | float
+    | str
+    | bool
+    | bytes
+    | UUID
+    | datetime
+    | IntEnum
+    | StrEnum
+    | NamedTuple
+)
 type _Array = Sequence[Scalar | _Array]
 type ALLOWED_TYPES = Scalar | _Array | None

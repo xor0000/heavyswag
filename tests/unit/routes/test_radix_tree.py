@@ -1,4 +1,5 @@
-from typing import NamedTuple
+from enum import Enum, IntEnum, StrEnum
+from typing import Any, NamedTuple
 
 import pytest
 
@@ -501,6 +502,57 @@ def test_output_dto_with_pure_nested_namedtuple_is_allowed() -> None:
     tree = CompressedRadixTree(router)
 
     assert tree.search(HttpMethod.GET, "/x") is not None
+
+
+class _Mixed(Enum):
+    A = "a"
+    B = 2
+
+
+class _Color(StrEnum):
+    RED = "red"
+
+
+class _Level(IntEnum):
+    LOW = 1
+
+
+@pytest.mark.parametrize(
+    "return_type", [_Color, _Level, list[_Color], Response[_Level]]
+)
+def test_output_enum_return_type_is_allowed(
+    return_type: Any,  # noqa: ANN401
+) -> None:
+    async def controller(_: Request, __: _Empty) -> None:
+        return None
+
+    controller.__annotations__["return"] = return_type
+    router = HeavyRouter("/")
+    router.get("/x")(controller)
+
+    tree = CompressedRadixTree(router)
+
+    assert tree.search(HttpMethod.GET, "/x") is not None
+
+
+@pytest.mark.parametrize(
+    "return_type",
+    [_Mixed, list[_Mixed], Response[_Mixed]],  # type: ignore[type-var]
+)
+def test_output_mixed_value_enum_return_type_raises(
+    return_type: Any,  # noqa: ANN401
+) -> None:
+    async def controller(_: Request, __: _Empty) -> None:
+        return None
+
+    controller.__annotations__["return"] = return_type
+    router = HeavyRouter("/")
+    router.get("/x")(controller)
+
+    with pytest.raises(
+        RouteTreeError, match=r"Return type of .* uses enum '_Mixed'"
+    ):
+        CompressedRadixTree(router)
 
 
 def test_output_scalar_return_type_is_allowed() -> None:

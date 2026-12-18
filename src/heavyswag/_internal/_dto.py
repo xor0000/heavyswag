@@ -294,6 +294,12 @@ def validate_enum_type(dto_type: type, field_name: str, target: Any) -> None:  #
     a `str` or an `int` (and not a mix of both, which no JSON Schema
     `type` could describe).
     """
+    _check_enum_values(
+        target, f"DTO '{dto_type.__name__}' field '{field_name}'"
+    )
+
+
+def _check_enum_values(target: Any, owner: str) -> None:  # noqa: ANN401
     values = [member.value for member in target]
     all_str = all(isinstance(value, str) for value in values)
     all_int = all(
@@ -302,11 +308,31 @@ def validate_enum_type(dto_type: type, field_name: str, target: Any) -> None:  #
     )
     if not values or not (all_str or all_int):
         msg = (
-            f"DTO '{dto_type.__name__}' field '{field_name}' uses enum "
-            f"'{target.__name__}', whose values must be all str or all "
-            "int."
+            f"{owner} uses enum '{target.__name__}', whose values must "
+            "be all str or all int."
         )
         raise RouteTreeError(msg)
+
+
+def validate_output_type(controller: Any) -> type | None:  # noqa: ANN401
+    """Check the return type and return its DTO for alias validation, if any.
+
+    A `NamedTuple` (or a list of them) goes through
+    `validate_output_dto_type`. An enum returned directly — or as a
+    list — gets the same all-str / all-int check an enum field does,
+    so a top-level mixed-value enum fails at startup instead of
+    publishing a schema no JSON `type` can describe.
+    """
+    target = unwrap_lists(output_dto_type(controller))
+
+    if is_enum(target):
+        name = getattr(controller, "__qualname__", repr(controller))
+        _check_enum_values(target, f"Return type of '{name}'")
+    elif is_namedtuple(target):
+        validate_output_dto_type(target)
+        return target
+
+    return None
 
 
 def validate_dto_type(dto_type: type) -> None:
