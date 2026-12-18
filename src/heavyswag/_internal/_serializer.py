@@ -1,6 +1,7 @@
 import json
 from datetime import datetime
 from enum import Enum
+from functools import lru_cache
 from typing import Any, Final, get_args, get_origin
 from uuid import UUID
 
@@ -10,6 +11,7 @@ from heavyswag._internal._dto import (
     is_enum,
     is_namedtuple,
     resolve_dto_fields,
+    unwrap_list,
 )
 from heavyswag.constants import ALLOWED_TYPES, HttpMethod, MethodType
 from heavyswag.errors import SerializationError
@@ -160,7 +162,7 @@ class Serializer:
         """Build the controller's `dto` (2nd argument) from the
         request. Each field of `dto_type` is resolved by the `Marker`
         carried in its `Annotated[X, ...]` metadata:
-          - `Body[X]`  -> looked up in the JSON body, coerced to X
+          - `Body[X]` or `Alias` -> looked up in the JSON body, coerced to X
           - `Query[X]` -> looked up in the '?' query string, coerced to X
           - anything else -> a path parameter (from the matched route)
 
@@ -191,8 +193,8 @@ class Serializer:
             if field.source is FieldSource.BODY:
                 if body is None:
                     body = self.serialize_json()
-                body_names.add(field.name)
-                raw = self._field(body, field.name, dto_type)
+                body_names.add(field.json_name)
+                raw = self._field(body, field.json_name, dto_type)
                 values[field.name] = (
                     raw if raw is None else self._coerce(raw, field.target)
                 )
@@ -258,6 +260,8 @@ class Serializer:
             return
 
         if isinstance(value, list):
+            if get_origin(field.target) is list:
+                field = field._replace(target=unwrap_list(field.target))
             for item in value:
                 self._validate_field_value(item, field)
             return
@@ -426,6 +430,11 @@ class Serializer:
             raise SerializationError(msg)
 
         origin = get_origin(target_type) or target_type
+        if origin is list and isinstance(value, list):
+            item_type = unwrap_list(target_type)
+            if is_namedtuple(item_type):
+                return [self._coerce(item, item_type) for item in value]
+
         matches_origin = isinstance(origin, type) and isinstance(value, origin)
         # bool is an int subclass in Python; without this guard a
         # JSON `true`/`false` would silently pass as a valid int.
@@ -474,9 +483,8 @@ class Serializer:
         dto_type: type,
     ) -> Any:  # noqa: ANN401
         """Recursively build a `Body[NamedTuple]` field's target from
-        its nested JSON object. `validate_dto_type` guarantees every
-        field of `dto_type` is itself `Body[...]`, all the way down,
-        so each one is resolved the same way a top-level `Body` field
+        its nested JSON object. Every nested field is resolved
+        the same way a top-level `Body` field
         is: looked up by key, with an explicit JSON `null` passing
         through as `None`, and an unknown key in the nested object
         rejected just as it is at the top level.
@@ -485,13 +493,13 @@ class Serializer:
         fields = resolve_dto_fields(dto_type)
 
         for field in fields:
-            raw = self._field(value, field.name, dto_type)
+            raw = self._field(value, field.json_name, dto_type)
             values[field.name] = (
                 raw if raw is None else self._coerce(raw, field.target)
             )
 
         self._reject_unknown_keys(
-            value, {field.name for field in fields}, dto_type
+            value, {field.json_name for field in fields}, dto_type
         )
 
         return dto_type(**values)
@@ -520,6 +528,15 @@ class Serializer:
         raise SerializationError(msg)
 
 
+@lru_cache
+def _json_aliases(dto_type: type) -> dict[str, str]:
+    return {
+        field.name: field.json_name
+        for field in resolve_dto_fields(dto_type)
+        if field.aliases
+    }
+
+
 def to_jsonable(value: Any) -> Any:  # noqa: ANN401, PLR0911
     if isinstance(value, Enum):
         return value.value
@@ -534,8 +551,11 @@ def to_jsonable(value: Any) -> Any:  # noqa: ANN401, PLR0911
         return value.decode("utf-8")
 
     if hasattr(value, "_asdict"):
+        dto_type = type(value)
+        aliases = _json_aliases(dto_type) if is_namedtuple(dto_type) else {}
         return {
-            key: to_jsonable(item) for key, item in value._asdict().items()
+            aliases.get(key, key): to_jsonable(item)
+            for key, item in value._asdict().items()
         }
 
     if isinstance(value, list | tuple | set | frozenset):

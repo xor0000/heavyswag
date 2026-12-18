@@ -12,6 +12,7 @@ from typing import (
 )
 
 from heavyswag._internal._dto import dto_type as _dto_type
+from heavyswag._internal._dto import output_dto_type, validate_dto_aliases
 from heavyswag._internal._serializer import Serializer
 from heavyswag.constants import HttpMethod
 from heavyswag.doc.models import DocApp
@@ -375,4 +376,10 @@ def _reconstruct_head(scope: Scope) -> bytes:
 
 def run_app(app: HeavySwag) -> _HS_Server:
     """Application initialization and startup"""
+    # OpenAPI also constructs a route tree, before the app is started.
+    for entry in collect_routes(app.main_router):
+        controller = entry.route.controller
+        validate_dto_aliases(_dto_type(controller), request=True)
+        validate_dto_aliases(output_dto_type(controller))
+    validate_dto_aliases(app.err_handler.schema_type)
     return _HS_Server(app_=app)

@@ -15,6 +15,7 @@ from typing import (
 from uuid import UUID
 
 from heavyswag.errors import RouteTreeError
+from heavyswag.specify.alias import Alias
 from heavyswag.specify.request import BodyMarker, Marker, QueryMarker
 from heavyswag.specify.response import Response
 from heavyswag.validation import DateTimeField, NumField, StrField
@@ -82,12 +83,26 @@ def is_scalar(target: Any) -> bool:  # noqa: ANN401
     return target in _SCALAR_TYPES or is_enum(target)
 
 
+def unwrap_list(target: Any) -> Any:  # noqa: ANN401
+    """A list's item type, or the target itself for a single value."""
+    if get_origin(target) is list and (args := get_args(target)):
+        return args[0]
+    return target
+
+
 class DTOField(NamedTuple):
     name: str
     target: Any
     metadata: tuple[Any, ...]
     optional: bool
     source: FieldSource
+    aliases: tuple[Alias, ...]
+
+    @property
+    def json_name(self) -> str:
+        if self.aliases and isinstance(self.aliases[0].value, str):
+            return self.aliases[0].value
+        return self.name
 
 
 def resolve_dto_fields(dto_type: type) -> list[DTOField]:
@@ -125,12 +140,52 @@ def resolve_dto_fields(dto_type: type) -> list[DTOField]:
 
             break
 
+        aliases = tuple(item for item in metadata if isinstance(item, Alias))
         source = _field_source(dto_type, name, metadata)
+        if aliases and source is FieldSource.PATH:
+            source = FieldSource.BODY
         fields.append(
-            DTOField(name, target, tuple(metadata), optional, source)
+            DTOField(name, target, tuple(metadata), optional, source, aliases)
         )
 
     return fields
+
+
+def validate_dto_aliases(target: Any, *, request: bool = False) -> None:  # noqa: ANN401
+    """Check each JSON object separately, only during application startup."""
+    target = unwrap_list(target)
+    if not is_namedtuple(target):
+        return
+
+    names: dict[str, str] = {}
+    for field in resolve_dto_fields(target):
+        label = f"DTO '{target.__name__}' field '{field.name}'"
+        if len(field.aliases) > 1:
+            msg = f"{label} must have at most one Alias."
+            raise RouteTreeError(msg)
+        if field.aliases:
+            if field.source is FieldSource.QUERY:
+                msg = f"{label} cannot use Alias on a Query parameter."
+                raise RouteTreeError(msg)
+            value = field.aliases[0].value
+            if (
+                not isinstance(value, str)
+                or not value.strip()
+                or not value.isprintable()
+            ):
+                msg = f"{label} Alias must be a non-blank, printable string."
+                raise RouteTreeError(msg)
+
+        if request and field.source is not FieldSource.BODY:
+            continue
+        if field.json_name in names:
+            msg = (
+                f"{label} has the same JSON key {field.json_name!r} "
+                f"as field '{names[field.json_name]}'."
+            )
+            raise RouteTreeError(msg)
+        names[field.json_name] = field.name
+        validate_dto_aliases(field.target)
 
 
 def _field_source(
@@ -175,9 +230,8 @@ def _has_no_query_fields(dto_type: type) -> bool:
         if is_query or isinstance(field.target, TypeVar):
             return False
 
-        if is_namedtuple(field.target) and not _has_no_query_fields(
-            field.target
-        ):
+        target = unwrap_list(field.target)
+        if is_namedtuple(target) and not _has_no_query_fields(target):
             return False
 
     return True
@@ -198,8 +252,7 @@ def _validate_field_shape(dto_type: type, field: DTOField) -> None:
         )
         raise RouteTreeError(msg)
 
-    if get_origin(target) is list:
-        (target,) = get_args(target)
+    target = unwrap_list(target)
 
     if is_enum(target):
         validate_enum_type(dto_type, field.name, target)
@@ -329,9 +382,7 @@ def validate_output_dto_type(dto_type: type) -> None:
                 )
                 raise RouteTreeError(msg)
 
-        target = field.target
-        if get_origin(target) is list:
-            (target,) = get_args(target)
+        target = unwrap_list(field.target)
 
         if is_enum(target):
             validate_enum_type(dto_type, field.name, target)
@@ -379,8 +430,9 @@ def assemble_dto_validators(dto_type: type, *, _in_body: bool = False) -> None:
 
         _validate_doc_examples(dto_type, field)
 
-        if is_namedtuple(field.target):
-            assemble_dto_validators(field.target, _in_body=True)
+        target = unwrap_list(field.target)
+        if is_namedtuple(target):
+            assemble_dto_validators(target, _in_body=True)
 
 
 def _validate_doc_examples(dto_type: type, field: DTOField) -> None:
@@ -417,9 +469,7 @@ def _validate_doc_examples(dto_type: type, field: DTOField) -> None:
 
 
 def _validate_validator_types(dto_type: type, field: DTOField) -> None:
-    target = field.target
-    if get_origin(target) is list:
-        (target,) = get_args(target)
+    target = unwrap_list(field.target)
 
     for item in field.metadata:
         compatible_types = _VALIDATOR_COMPATIBLE_TYPES.get(type(item))
@@ -434,7 +484,7 @@ def _validate_validator_types(dto_type: type, field: DTOField) -> None:
 
 def dto_path_param_names(dto_type: type) -> frozenset[str]:
     """The DTO fields that resolve from a path segment — anything
-    without a location marker. `CompressedRadixTree` compares this
+    without a location marker or alias. `CompressedRadixTree` compares this
     against the route's own `{name}` segments, so a mismatch is caught
     at startup instead of surfacing as a per-request 'Missing field'
     `SerializationError`.

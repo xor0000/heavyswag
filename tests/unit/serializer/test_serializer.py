@@ -1,4 +1,5 @@
 import json
+from collections import namedtuple
 from datetime import datetime
 from enum import IntEnum, StrEnum
 from typing import Annotated, NamedTuple
@@ -636,6 +637,11 @@ def test_to_jsonable_namedtuple() -> None:
     serializer = Serializer(b"")
 
     assert serializer._to_jsonable(Point(1, 2)) == {"x": 1, "y": 2}  # noqa: SLF001
+
+
+def test_to_jsonable_preserves_unannotated_namedtuple_fields() -> None:
+    Point = namedtuple("Point", ["x", "y"])  # noqa: PYI024
+    assert to_jsonable(Point(1, 2)) == {"x": 1, "y": 2}
 
 
 def test_to_jsonable_nested_namedtuple_with_uuid() -> None:

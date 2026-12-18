@@ -422,10 +422,10 @@ class _OpenAPIBuilder:
         return {
             "type": "object",
             "properties": {
-                field.name: self._field_schema(field, with_doc=True)
+                field.json_name: self._field_schema(field, with_doc=True)
                 for field in fields
             },
-            "required": [field.name for field in fields],
+            "required": [field.json_name for field in fields],
             "additionalProperties": False,
         }
 
