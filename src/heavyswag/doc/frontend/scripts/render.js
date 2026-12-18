@@ -250,12 +250,12 @@ function resetBodyDraft(spec, entry, draft, media, exampleIndex = 0) {
   draft.media = media;
   draft.bodyMode = "json";
   draft.bodyText = value === undefined ? "" : (typeof value === "string" && !isJsonMedia(media) ? value : prettyJson(value));
-  draft.form = {};
+  draft.form = Object.create(null);
   const s = deref(spec, mediaObj.schema) || {};
   const objectValue = value && typeof value === "object" && !Array.isArray(value) ? value : {};
   for (const [name, prop] of Object.entries(s.properties || {})) {
     if (isBinarySchema(spec, prop)) continue;
-    draft.form[name] = toInputText(objectValue[name] !== undefined ? objectValue[name] : exampleFromSchema(spec, prop, "request"));
+    draft.form[name] = toInputText(Object.hasOwn(objectValue, name) ? objectValue[name] : exampleFromSchema(spec, prop, "request"));
   }
 }
 
@@ -541,7 +541,7 @@ function switchBodyMode(ctx, mode) {
     }
     const s = deref(spec, schema) || {};
     for (const name of Object.keys(s.properties || {})) {
-      if (parsed && parsed[name] !== undefined) draft.form[name] = toInputText(parsed[name]);
+      if (parsed && Object.hasOwn(parsed, name)) draft.form[name] = toInputText(parsed[name]);
     }
   } else {
     draft.bodyText = prettyJson(Object.fromEntries(formValues(ctx, schema)));

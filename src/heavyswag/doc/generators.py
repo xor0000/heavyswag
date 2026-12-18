@@ -70,16 +70,18 @@ _YAML_RESERVED = frozenset(
 def build_openapi(app: "HeavySwag") -> dict[str, Any]:
     """The OpenAPI 3.1 document for `app`, as a plain dict.
 
-    The route tree is built first, so everything it checks at startup
-    — DTO shapes, validator rules, `DocField` examples — has already
-    passed by the time a single line of the document is written.
+    Building the tree checks DTO shapes, aliases, validator rules and `DocField`
+    examples.
     """
     from heavyswag.routes.radix_tree import (  # noqa: PLC0415
         CompressedRadixTree,
         collect_routes,
     )
 
-    CompressedRadixTree(main_router=app.main_router)
+    CompressedRadixTree(
+        main_router=app.main_router,
+        error_schema=app.err_handler.schema_type,
+    )
     return _OpenAPIBuilder(app).build(collect_routes(app.main_router))
 
 
@@ -422,10 +424,10 @@ class _OpenAPIBuilder:
         return {
             "type": "object",
             "properties": {
-                field.name: self._field_schema(field, with_doc=True)
+                field.json_name: self._field_schema(field, with_doc=True)
                 for field in fields
             },
-            "required": [field.name for field in fields],
+            "required": [field.json_name for field in fields],
             "additionalProperties": False,
         }
 

@@ -4,6 +4,7 @@ from heavyswag._internal._dto import (
     assemble_dto_validators,
     dto_path_param_names,
     dto_type,
+    validate_dto_aliases,
     validate_dto_type,
     validate_output_type,
 )
@@ -84,7 +85,12 @@ class CompressedRadixTree:
 
     __slots__ = ("_root",)
 
-    def __init__(self, main_router: HeavyRouter) -> None:
+    def __init__(
+        self,
+        main_router: HeavyRouter,
+        *,
+        error_schema: type | None = None,
+    ) -> None:
         if main_router.prefix != "/":
             msg = (
                 "CompressedRadixTree accepts only the main router, "
@@ -94,8 +100,14 @@ class CompressedRadixTree:
 
         self._root = Node("")
 
-        for entry in collect_routes(main_router):
+        route_dtos = [
             self._insert(entry.path, entry.route)
+            for entry in collect_routes(main_router)
+        ]
+        for input_dto, output_type in route_dtos:
+            validate_dto_aliases(input_dto, request=True)
+            validate_dto_aliases(output_type)
+        validate_dto_aliases(error_schema)
 
     def search(self, method: HttpMethod, path: str) -> MatchedRoute | None:
         params: list[tuple[str, str]] = []
@@ -146,7 +158,7 @@ class CompressedRadixTree:
 
         return None
 
-    def _insert(self, path: str, route: AnyRoute) -> None:
+    def _insert(self, path: str, route: AnyRoute) -> tuple[type, type | None]:
         path_param_names = self._validate(path)
 
         input_dto = dto_type(route.controller)
@@ -154,7 +166,7 @@ class CompressedRadixTree:
         assemble_dto_validators(input_dto)
         self._validate_path_params(path, input_dto, path_param_names)
 
-        validate_output_type(route.controller)
+        output_type = validate_output_type(route.controller)
 
         node = self._root
         offset = 0
@@ -189,6 +201,7 @@ class CompressedRadixTree:
             raise RouteTreeError(msg)
 
         node.routes[route.method] = route
+        return input_dto, output_type
 
     def _insert_static(self, node: Node, text: str) -> Node:
         while text:

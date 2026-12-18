@@ -107,7 +107,10 @@ class _HS_Server:  # noqa: N801
     )
 
     def __init__(self, app_: HeavySwag) -> None:
-        self._routes = CompressedRadixTree(main_router=app_.main_router)
+        self._routes = CompressedRadixTree(
+            main_router=app_.main_router,
+            error_schema=app_.err_handler.schema_type,
+        )
         self._handlers = _wrap_controllers(app_.main_router, app_.di_resolver)
         self._lifespan = partial(app_.lifespan, app_)
         self._call_next = build_middlewares(

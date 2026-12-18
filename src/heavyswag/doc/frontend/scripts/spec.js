@@ -296,7 +296,8 @@ function exampleFromSchema(spec, schema, mode = "request", depth = 0, seen = new
 }
 
 function objectExample(spec, s, mode, depth, seen) {
-  const result = {};
+  // JSON keys such as "__proto__" must behave like ordinary fields.
+  const result = Object.create(null);
   for (const [name, prop] of Object.entries(s.properties || {})) {
     if (!isPropertyVisible(spec, prop, mode)) continue;
     const value = exampleFromSchema(spec, prop, mode, depth + 1, seen);
@@ -473,7 +474,7 @@ function validateObject(spec, s, value, mode, path, depth, errors) {
   const at = path || "value";
   const properties = s.properties || {};
   for (const name of s.required || []) {
-    if (value[name] !== undefined) continue;
+    if (Object.hasOwn(value, name)) continue;
     // A read-only property is sent by the server, never by the client.
     if (mode === "request" && properties[name] && !isPropertyVisible(spec, properties[name], "request")) continue;
     errors.push(`${joinPath(path, name)}: required field`);
