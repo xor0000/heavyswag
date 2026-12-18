@@ -14,7 +14,7 @@ from typing import (
 )
 from uuid import UUID
 
-from heavyswag.errors import RouteTreeError
+from heavyswag.errors import RouteTreeError, ValidationError
 from heavyswag.specify.alias import Alias
 from heavyswag.specify.request import BodyMarker, Marker, QueryMarker
 from heavyswag.specify.response import Response
@@ -83,26 +83,20 @@ def is_scalar(target: Any) -> bool:  # noqa: ANN401
     return target in _SCALAR_TYPES or is_enum(target)
 
 
-def unwrap_list(target: Any) -> Any:  # noqa: ANN401
-    """A list's item type, or the target itself for a single value."""
-    if get_origin(target) is list and (args := get_args(target)):
-        return args[0]
+def unwrap_lists(target: Any) -> Any:  # noqa: ANN401
+    """Return the type of the values inside any number of JSON arrays."""
+    while get_origin(target) is list and (args := get_args(target)):
+        target = args[0]
     return target
 
 
 class DTOField(NamedTuple):
     name: str
+    json_name: str
     target: Any
     metadata: tuple[Any, ...]
     optional: bool
     source: FieldSource
-    aliases: tuple[Alias, ...]
-
-    @property
-    def json_name(self) -> str:
-        if self.aliases and isinstance(self.aliases[0].value, str):
-            return self.aliases[0].value
-        return self.name
 
 
 def resolve_dto_fields(dto_type: type) -> list[DTOField]:
@@ -140,41 +134,45 @@ def resolve_dto_fields(dto_type: type) -> list[DTOField]:
 
             break
 
-        aliases = tuple(item for item in metadata if isinstance(item, Alias))
-        source = _field_source(dto_type, name, metadata)
-        if aliases and source is FieldSource.PATH:
-            source = FieldSource.BODY
+        alias = next(
+            (item for item in metadata if isinstance(item, Alias)), None
+        )
+        json_name = name if alias is None else alias.value
+        source = _field_source(dto_type, name, metadata, alias)
         fields.append(
-            DTOField(name, target, tuple(metadata), optional, source, aliases)
+            DTOField(
+                name, json_name, target, tuple(metadata), optional, source
+            )
         )
 
     return fields
 
 
 def validate_dto_aliases(target: Any, *, request: bool = False) -> None:  # noqa: ANN401
-    """Check each JSON object separately, only during application startup."""
-    target = unwrap_list(target)
+    """Check JSON keys within each object when the route tree is built."""
+    target = unwrap_lists(target)
     if not is_namedtuple(target):
         return
 
     names: dict[str, str] = {}
     for field in resolve_dto_fields(target):
         label = f"DTO '{target.__name__}' field '{field.name}'"
-        if len(field.aliases) > 1:
+        alias_count = sum(isinstance(item, Alias) for item in field.metadata)
+        if alias_count > 1:
             msg = f"{label} must have at most one Alias."
-            raise RouteTreeError(msg)
-        if field.aliases:
+            raise ValidationError(msg)
+        if alias_count:
             if field.source is FieldSource.QUERY:
                 msg = f"{label} cannot use Alias on a Query parameter."
-                raise RouteTreeError(msg)
-            value = field.aliases[0].value
+                raise ValidationError(msg)
+            value = field.json_name
             if (
                 not isinstance(value, str)
                 or not value.strip()
                 or not value.isprintable()
             ):
                 msg = f"{label} Alias must be a non-blank, printable string."
-                raise RouteTreeError(msg)
+                raise ValidationError(msg)
 
         if request and field.source is not FieldSource.BODY:
             continue
@@ -183,16 +181,16 @@ def validate_dto_aliases(target: Any, *, request: bool = False) -> None:  # noqa
                 f"{label} has the same JSON key {field.json_name!r} "
                 f"as field '{names[field.json_name]}'."
             )
-            raise RouteTreeError(msg)
+            raise ValidationError(msg)
         names[field.json_name] = field.name
         validate_dto_aliases(field.target)
 
 
 def _field_source(
-    dto_type: type, name: str, metadata: list[Any]
+    dto_type: type, name: str, metadata: list[Any], alias: Alias | None
 ) -> FieldSource:
-    """The single `FieldSource` a field's markers point at — no
-    marker at all means a path parameter. Two different markers on
+    """A JSON alias implies a body field when no marker is present.
+    Other unmarked fields resolve from the path. Two different markers on
     one field (`Annotated[Body[str], QueryMarker()]`) can't both be
     honored, so that's a startup error rather than a silent pick.
     """
@@ -210,7 +208,9 @@ def _field_source(
         )
         raise RouteTreeError(msg)
 
-    return sources.pop() if sources else FieldSource.PATH
+    if sources:
+        return sources.pop()
+    return FieldSource.BODY if alias is not None else FieldSource.PATH
 
 
 def _has_no_query_fields(dto_type: type) -> bool:
@@ -230,7 +230,7 @@ def _has_no_query_fields(dto_type: type) -> bool:
         if is_query or isinstance(field.target, TypeVar):
             return False
 
-        target = unwrap_list(field.target)
+        target = unwrap_lists(field.target)
         if is_namedtuple(target) and not _has_no_query_fields(target):
             return False
 
@@ -252,7 +252,7 @@ def _validate_field_shape(dto_type: type, field: DTOField) -> None:
         )
         raise RouteTreeError(msg)
 
-    target = unwrap_list(target)
+    target = unwrap_lists(target)
 
     if is_enum(target):
         validate_enum_type(dto_type, field.name, target)
@@ -382,7 +382,7 @@ def validate_output_dto_type(dto_type: type) -> None:
                 )
                 raise RouteTreeError(msg)
 
-        target = unwrap_list(field.target)
+        target = unwrap_lists(field.target)
 
         if is_enum(target):
             validate_enum_type(dto_type, field.name, target)
@@ -430,7 +430,7 @@ def assemble_dto_validators(dto_type: type, *, _in_body: bool = False) -> None:
 
         _validate_doc_examples(dto_type, field)
 
-        target = unwrap_list(field.target)
+        target = unwrap_lists(field.target)
         if is_namedtuple(target):
             assemble_dto_validators(target, _in_body=True)
 
@@ -469,7 +469,7 @@ def _validate_doc_examples(dto_type: type, field: DTOField) -> None:
 
 
 def _validate_validator_types(dto_type: type, field: DTOField) -> None:
-    target = unwrap_list(field.target)
+    target = unwrap_lists(field.target)
 
     for item in field.metadata:
         compatible_types = _VALIDATOR_COMPATIBLE_TYPES.get(type(item))

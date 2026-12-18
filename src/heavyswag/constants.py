@@ -22,4 +22,5 @@ class MethodType(IntEnum):
 
 
 type Scalar = int | float | str | bool | bytes | UUID | datetime | NamedTuple
-type ALLOWED_TYPES = Scalar | Sequence[Scalar] | None
+type _Array = Sequence[Scalar | _Array]
+type ALLOWED_TYPES = Scalar | _Array | None
