@@ -1064,6 +1064,26 @@ def test_render_no_content_type_for_empty_body() -> None:
     assert not any(name == b"content-type" for name, _ in headers)
 
 
+@pytest.mark.parametrize(
+    ("content", "body"),
+    [
+        (_Color.RED, b'"red"'),
+        (_Level.HIGH, b"2"),
+        ([_Color.RED, _Color.BLUE], b'["red", "blue"]'),
+    ],
+)
+def test_render_enum_as_json(content: object, body: bytes) -> None:
+    """A `StrEnum` is a `str` subclass, yet it must go out as JSON —
+    matching the `enum` schema the docs publish — not as plain text."""
+    response: Response[object] = Response()  # type: ignore[type-var]
+    response.content = content
+
+    headers, rendered = Serializer(b"").render(response)
+
+    assert rendered == body
+    assert (b"content-type", b"application/json") in headers
+
+
 def test_to_jsonable_enum() -> None:
     assert to_jsonable(_Color.RED) == "red"
     assert to_jsonable(_Level.HIGH) == 2  # noqa: PLR2004
