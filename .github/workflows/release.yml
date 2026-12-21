@@ -24,6 +24,8 @@ jobs:
 
       - name: Install uv
         uses: astral-sh/setup-uv@4959332f0f014c5280e7eac8a7ee386cda873a45 # v6.6.0
+        with:
+          enable-cache: false
 
       - name: Set up Python
         run: uv python install 3.12
