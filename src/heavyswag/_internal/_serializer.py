@@ -10,6 +10,7 @@ from heavyswag._internal._dto import (
     is_enum,
     is_namedtuple,
     resolve_dto_fields,
+    unwrap_lists,
 )
 from heavyswag.constants import ALLOWED_TYPES, HttpMethod, MethodType
 from heavyswag.errors import SerializationError
@@ -160,7 +161,7 @@ class Serializer:
         """Build the controller's `dto` (2nd argument) from the
         request. Each field of `dto_type` is resolved by the `Marker`
         carried in its `Annotated[X, ...]` metadata:
-          - `Body[X]`  -> looked up in the JSON body, coerced to X
+          - `Body[X]` or `Alias` -> looked up in the JSON body, coerced to X
           - `Query[X]` -> looked up in the '?' query string, coerced to X
           - anything else -> a path parameter (from the matched route)
 
@@ -187,15 +188,13 @@ class Serializer:
         body_names: set[str] = set()
         values: dict[str, Any] = {}
 
-        for field in resolve_dto_fields(dto_type):
+        fields = resolve_dto_fields(dto_type)
+        for field in fields:
             if field.source is FieldSource.BODY:
                 if body is None:
                     body = self.serialize_json()
-                body_names.add(field.name)
-                raw = self._field(body, field.name, dto_type)
-                values[field.name] = (
-                    raw if raw is None else self._coerce(raw, field.target)
-                )
+                body_names.add(field.json_name)
+                values[field.name] = self._body_value(body, field, dto_type)
             elif field.source is FieldSource.QUERY:
                 if field.optional and field.name not in query_params:
                     values[field.name] = None
@@ -211,8 +210,16 @@ class Serializer:
         if body is not None:
             self._reject_unknown_keys(body, body_names, dto_type)
 
-        self._validate_dto_values(values, dto_type)
+        self._validate_dto_values(values, fields)
         return dto_type(**values)
+
+    def _body_value(
+        self, body: dict[str, Any], field: DTOField, dto_type: type
+    ) -> Any:  # noqa: ANN401
+        raw = self._field(body, field.json_name, dto_type)
+        if raw is None and field.optional:
+            return None
+        return self._coerce(raw, field.target)
 
     def _reject_unknown_keys(
         self,
@@ -241,7 +248,7 @@ class Serializer:
     def _validate_dto_values(
         self,
         values: dict[str, Any],
-        dto_type: type,
+        fields: list[DTOField],
     ) -> None:
         """Run every field's `validate(value)` against the values
         `serialize_dto` just coerced — the per-request counterpart to
@@ -250,8 +257,10 @@ class Serializer:
         so `StrField`, `IntField`, and friends are all picked up
         without this module importing any of them.
         """
-        for field in resolve_dto_fields(dto_type):
-            self._validate_field_value(values[field.name], field)
+        for field in fields:
+            # Nested objects validate their own fields in _coerce_namedtuple.
+            if not is_namedtuple(unwrap_lists(field.target)):
+                self._validate_field_value(values[field.name], field)
 
     def _validate_field_value(self, value: Any, field: DTOField) -> None:  # noqa: ANN401
         if value is None:
@@ -260,10 +269,6 @@ class Serializer:
         if isinstance(value, list):
             for item in value:
                 self._validate_field_value(item, field)
-            return
-
-        if is_namedtuple(field.target):
-            self._validate_dto_values(value._asdict(), field.target)
             return
 
         for item in field.metadata:
@@ -315,7 +320,7 @@ class Serializer:
             return result
 
         response: Response[Any] = Response()
-        response.set_body(result)
+        response.content = result
         return response
 
     def render(
@@ -325,13 +330,13 @@ class Serializer:
         """A `Response` turned into ASGI-ready (headers, body)."""
         headers = [
             (key.encode("latin-1"), value.encode("latin-1"))
-            for key, value in response.header or ()
+            for key, value in response.headers or ()
         ]
-        for cookie in response.cookie or ():
+        for cookie in response.cookies or ():
             rendered = self.render_cookie(cookie).encode("latin-1")
             headers.append((b"set-cookie", rendered))
 
-        body = self.render_body(response.body)
+        body = self.render_content(response.content)
 
         # RFC 9110: 1xx/204/304 responses must not carry a body or
         # a Content-Length.
@@ -345,7 +350,7 @@ class Serializer:
             )
             if not has_content_type:
                 headers.append(
-                    (b"content-type", self._content_type(response.body))
+                    (b"content-type", self._content_type(response.content))
                 )
             headers.append(
                 (b"content-length", str(len(body)).encode("latin-1"))
@@ -353,28 +358,33 @@ class Serializer:
 
         return headers, body
 
-    def _content_type(self, body: Any) -> bytes:  # noqa: ANN401
-        """Mirrors `render_body`: a `str` is sent as-is, `bytes` as
-        opaque bytes, anything else as JSON."""
-        if isinstance(body, str):
+    def _content_type(self, content: Any) -> bytes:  # noqa: ANN401
+        """Mirrors `render_content`: a `str` is sent as-is, `bytes` as
+        opaque bytes, anything else as JSON. An `Enum` is always JSON —
+        including a `StrEnum`, even though it is a `str` subclass — so
+        the body matches the `enum` schema the docs publish for it."""
+        if isinstance(content, Enum):
+            return _JSON_CONTENT_TYPE
+
+        if isinstance(content, str):
             return _TEXT_CONTENT_TYPE
 
-        if isinstance(body, bytes):
+        if isinstance(content, bytes):
             return _BINARY_CONTENT_TYPE
 
         return _JSON_CONTENT_TYPE
 
-    def render_body(self, body: Any) -> bytes:  # noqa: ANN401
-        if body is None:
+    def render_content(self, content: Any) -> bytes:  # noqa: ANN401
+        if content is None:
             return b""
 
-        if isinstance(body, bytes):
-            return body
+        if isinstance(content, bytes):
+            return content
 
-        if isinstance(body, str):
-            return body.encode("utf-8")
+        if isinstance(content, str) and not isinstance(content, Enum):
+            return content.encode("utf-8")
 
-        return json.dumps(self._to_jsonable(body)).encode("utf-8")
+        return json.dumps(self._to_jsonable(content)).encode("utf-8")
 
     def render_cookie(self, cookie: Cookie) -> str:
         parts = [f"{cookie.key}={cookie.value}"]
@@ -426,6 +436,14 @@ class Serializer:
             raise SerializationError(msg)
 
         origin = get_origin(target_type) or target_type
+        if (
+            origin is list
+            and isinstance(value, list)
+            and is_namedtuple(unwrap_lists(target_type))
+        ):
+            (item_type,) = get_args(target_type)
+            return [self._coerce(item, item_type) for item in value]
+
         matches_origin = isinstance(origin, type) and isinstance(value, origin)
         # bool is an int subclass in Python; without this guard a
         # JSON `true`/`false` would silently pass as a valid int.
@@ -473,27 +491,16 @@ class Serializer:
         value: dict[str, Any],
         dto_type: type,
     ) -> Any:  # noqa: ANN401
-        """Recursively build a `Body[NamedTuple]` field's target from
-        its nested JSON object. `validate_dto_type` guarantees every
-        field of `dto_type` is itself `Body[...]`, all the way down,
-        so each one is resolved the same way a top-level `Body` field
-        is: looked up by key, with an explicit JSON `null` passing
-        through as `None`, and an unknown key in the nested object
-        rejected just as it is at the top level.
-        """
-        values: dict[str, Any] = {}
+        """Read a nested object using the same JSON keys and rules as the body."""
         fields = resolve_dto_fields(dto_type)
-
-        for field in fields:
-            raw = self._field(value, field.name, dto_type)
-            values[field.name] = (
-                raw if raw is None else self._coerce(raw, field.target)
-            )
-
+        values = {
+            field.name: self._body_value(value, field, dto_type)
+            for field in fields
+        }
         self._reject_unknown_keys(
-            value, {field.name for field in fields}, dto_type
+            value, {field.json_name for field in fields}, dto_type
         )
-
+        self._validate_dto_values(values, fields)
         return dto_type(**values)
 
     def _coerce_str(self, raw: str, target_type: Any) -> Any:  # noqa: ANN401, PLR0911
@@ -532,6 +539,13 @@ def to_jsonable(value: Any) -> Any:  # noqa: ANN401, PLR0911
 
     if isinstance(value, bytes):
         return value.decode("utf-8")
+
+    dto_type = type(value)
+    if is_namedtuple(dto_type) and dto_type.__annotations__:
+        return {
+            field.json_name: to_jsonable(getattr(value, field.name))
+            for field in resolve_dto_fields(dto_type)
+        }
 
     if hasattr(value, "_asdict"):
         return {

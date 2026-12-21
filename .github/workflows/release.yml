@@ -1,0 +1,74 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  publish:
+    name: Build and publish to PyPI
+    runs-on: ubuntu-latest
+    environment: pypi
+    permissions:
+      id-token: write
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@34e114adc2437cfb6ef366e8f665c4d2f3c7d29e # v4.2.2
+        with:
+          fetch-depth: 0
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@4959332f0f014c5280e7eac8a7ee386cda873a45 # v6.6.0
+        with:
+          enable-cache: false
+
+      - name: Set up Python
+        run: uv python install 3.12
+
+      - name: Build package
+        run: uv build
+
+      - name: Publish to PyPI
+        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+
+  draft-release:
+    name: Create draft GitHub release
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - name: Check out repository history
+        uses: actions/checkout@34e114adc2437cfb6ef366e8f665c4d2f3c7d29e # v4.2.2
+        with:
+          fetch-depth: 0
+
+      - name: Create draft release with merged PRs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG_NAME: ${{ github.ref_name }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          previous_tag=$(git describe --tags --abbrev=0 "${TAG_NAME}^" 2>/dev/null || true)
+          if [ -n "$previous_tag" ]; then
+            range="$previous_tag..$TAG_NAME"
+          else
+            range="$TAG_NAME"
+          fi
+
+          notes_file=$(mktemp)
+          trap 'rm -f "$notes_file"' EXIT
+          gh api "repos/$REPOSITORY/releases/generate-notes" \
+            -f tag_name="$TAG_NAME" \
+            ${previous_tag:+-f previous_tag_name="$previous_tag"} \
+            --jq .body > "$notes_file"
+
+          gh release create "$TAG_NAME" \
+            --draft \
+            --title "$TAG_NAME" \
+            --notes-file "$notes_file"

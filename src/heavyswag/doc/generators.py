@@ -70,16 +70,18 @@ _YAML_RESERVED = frozenset(
 def build_openapi(app: "HeavySwag") -> dict[str, Any]:
     """The OpenAPI 3.1 document for `app`, as a plain dict.
 
-    The route tree is built first, so everything it checks at startup
-    — DTO shapes, validator rules, `DocField` examples — has already
-    passed by the time a single line of the document is written.
+    Building the tree checks DTO shapes, aliases, validator rules and `DocField`
+    examples.
     """
     from heavyswag.routes.radix_tree import (  # noqa: PLC0415
         CompressedRadixTree,
         collect_routes,
     )
 
-    CompressedRadixTree(main_router=app.main_router)
+    CompressedRadixTree(
+        main_router=app.main_router,
+        error_schema=app.err_handler.schema_type,
+    )
     return _OpenAPIBuilder(app).build(collect_routes(app.main_router))
 
 
@@ -194,7 +196,7 @@ class _OpenAPIBuilder:
                 dict.fromkeys(self._tag(tag) for tag in tags)
             )
 
-        summary, description = _docstring(route.controller, doc)
+        summary, description = _docstring(route.controller)
         if summary is not None:
             operation["summary"] = summary
         if description is not None:
@@ -373,12 +375,12 @@ class _OpenAPIBuilder:
         err_handler = self._app.err_handler
         messages = list(dict.fromkeys(message for _, message in errors))
 
-        if err_handler.body_type is None:
+        if err_handler.schema_type is None:
             media_type = "text/plain"
             schema: dict[str, Any] = {"type": "string"}
         else:
             media_type = "application/json"
-            schema = self._type_schema(err_handler.body_type)
+            schema = self._type_schema(err_handler.schema_type)
 
         examples: dict[str, Any] = {}
         for exc_type, message in errors:
@@ -422,10 +424,10 @@ class _OpenAPIBuilder:
         return {
             "type": "object",
             "properties": {
-                field.name: self._field_schema(field, with_doc=True)
+                field.json_name: self._field_schema(field, with_doc=True)
                 for field in fields
             },
-            "required": [field.name for field in fields],
+            "required": [field.json_name for field in fields],
             "additionalProperties": False,
         }
 
@@ -558,20 +560,16 @@ def _doc_field(field: DTOField) -> DocField | None:
 
 
 def _docstring(
-    controller: Controller[Any, Any, Any], doc: DocController
+    controller: Controller[Any, Any, Any],
 ) -> tuple[str | None, str | None]:
-    """`summary` defaults to the docstring's first line and
-    `description` to the rest of it — or to all of it, once `summary`
-    is given explicitly."""
+    """`summary` is the docstring's first line, `description` the rest
+    of it."""
     text = inspect.getdoc(controller)
     if not text:
-        return doc.summary, doc.description
-
-    if doc.summary is not None:
-        return doc.summary, doc.description or text
+        return None, None
 
     first, _, rest = text.partition("\n")
-    return first.strip(), doc.description or (rest.strip() or None)
+    return first.strip(), rest.strip() or None
 
 
 def _validator_constraints(metadata: Sequence[Any]) -> dict[str, Any]:
@@ -710,7 +708,9 @@ def _error_example(
     sets may fail; the example is then just left out."""
     try:
         exc = exc_type.__new__(exc_type)
-        return to_jsonable(err_handler.build_body(exc, status_code, message))
+        return to_jsonable(
+            err_handler.build_content(exc, status_code, message)
+        )
     except Exception:  # noqa: BLE001
         return None
 

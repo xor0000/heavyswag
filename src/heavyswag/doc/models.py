@@ -104,8 +104,9 @@ class DocController(NamedTuple):
 
     Everything here is optional — the path, parameters, request body,
     success response and the `400` for a malformed request are all
-    derived from the controller itself. `summary` and `description`
-    default to the docstring's first line and the rest of it.
+    derived from the controller itself. The operation's `summary` and
+    `description` always come from the docstring — its first line and
+    the rest of it.
 
     `raises` lists the exceptions the route (or a middleware in front
     of it) may raise; each one is looked up in the app's
@@ -129,8 +130,6 @@ class DocController(NamedTuple):
     served as usual; only the docs don't mention it.
     """
 
-    summary: str | None = None
-    description: str | None = None
     operation_id: str | None = None
     tags: Sequence[DocTag] = ()
     deprecated: bool = False

@@ -192,17 +192,17 @@ def test_operation_summary_and_description_come_from_docstring() -> None:
     assert operation["operationId"] == "create_user"
 
 
-def test_explicit_summary_makes_whole_docstring_the_description() -> None:
+def test_one_line_docstring_is_summary_only() -> None:
     router = HeavyRouter("/")
 
-    @router.get("/", doc=DocController(summary="List"))
+    @router.get("/")
     async def index(_: Request, __: _Empty) -> None:
         """Lists everything."""
 
     operation = _single_operation(build_openapi(_app(router)))
 
-    assert operation["summary"] == "List"
-    assert operation["description"] == "Lists everything."
+    assert operation["summary"] == "Lists everything."
+    assert "description" not in operation
 
 
 def test_operation_without_docstring_has_no_summary() -> None:
@@ -497,6 +497,22 @@ def test_success_response_uses_route_status_and_output_schema() -> None:
             },
         ),
         (Response[str], {"text/plain": {"schema": {"type": "string"}}}),
+        (
+            _Role,
+            {
+                "application/json": {
+                    "schema": {"$ref": "#/components/schemas/_Role"}
+                }
+            },
+        ),
+        (
+            Response[_Level],
+            {
+                "application/json": {
+                    "schema": {"$ref": "#/components/schemas/_Level"}
+                }
+            },
+        ),
         (None, None),
     ],
 )
@@ -651,18 +667,22 @@ class _ErrorBody(NamedTuple):
     message: Annotated[str, DocField(example="Bad Request")]
 
 
-def _error_body(exc: Exception, status_code: int, message: str) -> _ErrorBody:  # noqa: ARG001
+def _error_schema(
+    exc: Exception,
+    status_code: int,  # noqa: ARG001
+    message: str,
+) -> _ErrorBody:
     return _ErrorBody(code=type(exc).__name__, message=message)
 
 
-def test_error_body_factory_documents_json_errors() -> None:
+def test_error_schema_factory_documents_json_errors() -> None:
     router = HeavyRouter("/")
 
     @router.post("/", doc=DocController(raises=[_TakenError]))
     async def create(_: Request, __: _Empty) -> None:
         return None
 
-    handler = ErrorHandler({_TakenError: (409, "Taken")}, body=_error_body)
+    handler = ErrorHandler({_TakenError: (409, "Taken")}, schema=_error_schema)
 
     spec = build_openapi(_app(router, err_handler=handler))
     responses = _single_operation(spec)["responses"]
@@ -689,7 +709,7 @@ def test_error_example_is_skipped_when_factory_fails() -> None:
     class _Body(NamedTuple):
         code: str
 
-    def body(exc: Exception, status_code: int, message: str) -> _Body:  # noqa: ARG001
+    def schema(exc: Exception, status_code: int, message: str) -> _Body:  # noqa: ARG001
         return _Body(code=exc.code)  # type: ignore[attr-defined]
 
     router = HeavyRouter("/")
@@ -698,7 +718,7 @@ def test_error_example_is_skipped_when_factory_fails() -> None:
     async def create(_: Request, __: _Empty) -> None:
         return None
 
-    handler = ErrorHandler({_CodedError: (409, "Coded")}, body=body)
+    handler = ErrorHandler({_CodedError: (409, "Coded")}, schema=schema)
 
     responses = _single_operation(
         build_openapi(_app(router, err_handler=handler))
